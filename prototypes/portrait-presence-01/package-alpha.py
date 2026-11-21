@@ -13,7 +13,7 @@ PROTO = Path('prototypes/portrait-presence-01')
 FILES = [
     'index.html', 'README.md', 'check.cjs', 'check-browser.cjs',
     'chat-demo-state.js', 'chat-carousel-renderer.js', 'expressive-renderer.js',
-    'turmo-tour.py', 'check-chat-state.cjs', 'check-chat-render.py',
+    'turmo-tour.py', 'display_updates.py', 'check-chat-state.cjs', 'check-chat-render.py',
     'check-display-budget.py', 'check-mode-motion.py', 'check-expressive.py',
     'requirements-alpha.txt', 'package-alpha.py',
 ]

@@ -5,21 +5,20 @@ requests the display handover. No firmware, service or collector changes.
 Protocol adapted from the local TURMO test_display.py (Revision A).
 """
 import argparse
+import importlib.util
 import json
-import math
 import os
 from pathlib import Path
 import signal
 import selectors
 import select
-import struct
 import subprocess
 import sys
 import threading
 import time
 
 import serial
-from PIL import Image, ImageChops
+from PIL import Image
 
 PORT = Path('/dev/serial/by-id/usb-2017-2-25_UsbMonitor_USB35INCHIPSV2-if00')
 SERVICE = 'turing-dashboard.service'
@@ -27,11 +26,19 @@ LAUNCHER = '/home/ajlennon/.local/share/turing-dashboard/venv/bin/turing-dashboa
 WIDTH, HEIGHT = 320, 480
 stop = threading.Event()
 
-
-def command(code, x=0, y=0, ex=0, ey=0):
-    return bytes((x >> 2, ((x & 3) << 6) | (y >> 4),
-                  ((y & 15) << 4) | (ex >> 6),
-                  ((ex & 63) << 2) | (ey >> 8), ey & 255, code))
+# Compatibility exports; reusable planning has no playback or serial ownership.
+_updates_spec = importlib.util.spec_from_file_location(
+    "display_updates", Path(__file__).with_name("display_updates.py"))
+updates = importlib.util.module_from_spec(_updates_spec)
+_updates_spec.loader.exec_module(updates)
+command = updates.command
+rgb565 = updates.rgb565
+rim_tile = updates.rim_tile
+apply_region = updates.apply_region
+bounded_regions = updates.bounded_regions
+spatial_rank = updates.spatial_rank
+DisplayBudget = updates.DisplayBudget
+update_regions = updates.update_regions
 
 
 def brightness_wire(percent):
@@ -41,88 +48,11 @@ def brightness_wire(percent):
     return int(255 - ((percent / 100) * 255))
 
 
-def rgb565(image):
-    pixels = bytearray()
-    for r, g, b in image.convert('RGB').get_flattened_data():
-        pixels.extend(struct.pack('<H', ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)))
-    return pixels
-
-
 def frame_index(elapsed, stay=False, cycle_frames=20, fps=2):
     """Wall-clock playback: skip late samples instead of queuing stale frames."""
     if stay:
         return int(max(0, elapsed) * fps) % cycle_frames
     return None if elapsed >= 60 else min(119, max(0, int(elapsed * 2)))
-
-
-def rim_tile(x, y, tile=4, angles=None):
-    """Conservative tile/ellipse intersection, including antialiased bar edges."""
-    left, right = (x-160)/139, (min(x+tile, WIDTH)-160)/139
-    top, bottom = (y-229)/183, (min(y+tile, HEIGHT)-229)/183
-    near_x = 0 if left <= 0 <= right else min(abs(left), abs(right))
-    near_y = 0 if top <= 0 <= bottom else min(abs(top), abs(bottom))
-    intersects = near_x**2+near_y**2 <= 1.02**2 and max(left**2,right**2)+max(top**2,bottom**2) >= .98**2
-    if not intersects or angles is None:
-        return intersects
-    theta = math.atan2((y+tile/2-229)/183,(x+tile/2-160)/139)
-    return any((angle-theta)%(2*math.pi)<=.78 or (theta-angle)%(2*math.pi)<=.08 for angle in angles)
-
-
-def apply_region(shadow, region):
-    (x, y, right, bottom), payload = region
-    stride = (right-x)*2
-    for row in range(y, bottom):
-        offset = (row-y)*stride
-        shadow[(row*WIDTH+x)*2:(row*WIDTH+right)*2] = payload[offset:offset+stride]
-
-
-def bounded_regions(regions, maximum=5120, tile=8):
-    """Protocol rectangles are atomic; bound each before allowing preemption."""
-    result = []
-    for (x, y, right, bottom), payload in regions:
-        stride = (right-x)*2
-        rows = max(tile, (maximum//stride)//tile*tile)
-        for top in range(y, bottom, rows):
-            end = min(top+rows,bottom)
-            result.append(((x,top,right,end),payload[(top-y)*stride:(end-y)*stride]))
-    return result
-
-
-class DisplayBudget:
-    """Rim first, status next, oldest dirty face tiles next. No frame backlog."""
-    def __init__(self):
-        self.dirty_since = {}
-        self.bytes_per_second = 160000
-        self.angles = None
-
-    def is_rim(self,x,y):
-        return rim_tile(x,y,angles=self.angles)
-
-    def plan(self, previous, current, clusters, tick, angles=None):
-        self.angles = angles
-        regions = bounded_regions(update_regions(previous,current,tile=4,clusters=clusters,priority_rim=True,priority_arcs=angles),tile=4)
-        dirty = set()
-        for (x,y,right,bottom), _ in regions:
-            for top in range(y,bottom,4):
-                for left in range(x,right,4):
-                    key = (left//4,top//4)
-                    dirty.add(key)
-                    self.dirty_since.setdefault(key,tick)
-        self.dirty_since = {key:age for key,age in self.dirty_since.items() if key in dirty}
-        def rank(region):
-            (x,y,right,bottom),_ = region
-            if self.is_rim(x,y):
-                return (0,0,y,x)
-            age = min(self.dirty_since[(left//4,top//4)] for top in range(y,bottom,4) for left in range(x,right,4))
-            return (1 if y>=416 else 2,age,y,x)
-        return sorted(regions,key=rank)
-
-    def fits(self, region, remaining):
-        return (len(region[1])+6)/self.bytes_per_second + .003 <= remaining
-
-    def observe(self, byte_count, seconds):
-        if seconds > 0:
-            self.bytes_per_second = .8*self.bytes_per_second + .2*byte_count/seconds
 
 
 def transmit_regions(screen, regions, previous, deadline, budget=None, clock=time.monotonic):
@@ -143,6 +73,7 @@ def transmit_regions(screen, regions, previous, deadline, budget=None, clock=tim
             screen.flush()
             budget.observe(len(payload)+6,clock()-patch_start)
             apply_region(shadow,region)
+            budget.delivered(region)
         delivered.append(region)
         if is_rim:
             rim_completed = clock()
@@ -150,62 +81,6 @@ def transmit_regions(screen, regions, previous, deadline, budget=None, clock=tim
             break
     screen.flush()
     return shadow,delivered,rim_completed
-
-
-def update_regions(previous, current, tile=8, clusters=None, priority_rim=False, priority_arcs=None):
-    """Coalesce changed RGB565 tiles; unchanged pixels require no USB traffic."""
-    full = [((0, 0, WIDTH, HEIGHT), current)]
-    if previous is None:
-        return full
-    if previous == current:
-        return []
-    before = Image.frombytes('RGB', (WIDTH, HEIGHT), bytes(previous), 'raw', 'BGR;16')
-    after = Image.frombytes('RGB', (WIDTH, HEIGHT), bytes(current), 'raw', 'BGR;16')
-    difference = ImageChops.difference(before, after)
-    def group_at(x, y):
-        if priority_rim:
-            if rim_tile(int(x//tile)*tile,int(y//tile)*tile,tile,priority_arcs):
-                return -2
-            if y >= 416:
-                return -1
-        if not clusters:
-            return 0
-        if y >= 426:
-            return len(clusters)
-        return min(range(len(clusters)), key=lambda i: (x-clusters[i][0])**2+(y-clusters[i][1])**2)
-    rects, active = [], {}
-    for y in range(0, HEIGHT, tile):
-        runs, start, run_group = [], None, None
-        for x in range(0, WIDTH + tile, tile):
-            changed = x < WIDTH and difference.crop((x, y, min(x + tile, WIDTH), min(y + tile, HEIGHT))).getbbox() is not None
-            group = group_at(x+tile/2, y+tile/2) if changed else None
-            if start is not None and (not changed or group != run_group):
-                runs.append((run_group, start, min(x, WIDTH)))
-                start = None
-            if changed and start is None:
-                start = x
-                run_group = group
-        following = {}
-        for group, x, right in runs:
-            rect = active.pop((group, x, right), [x, y, right, y])
-            rect[3] = min(y + tile, HEIGHT)
-            following[(group, x, right)] = rect
-        rects.extend(active.values())
-        active = following
-    rects.extend(active.values())
-    if clusters:
-        order=sorted(range(len(clusters)), key=lambda i: (clusters[i][0]-160)**2+(clusters[i][1]-239)**2)
-        priority={group:rank for rank, group in enumerate(order)}
-        priority[-2]=-2
-        priority[-1]=-1
-        priority[len(clusters)]=len(clusters)
-        rects.sort(key=lambda r: (priority[group_at((r[0]+r[2])/2,(r[1]+r[3])/2)], (r[0]-160)**2+(r[1]-239)**2))
-    regions = []
-    for x, y, right, bottom in rects:
-        payload = b''.join(current[(row * WIDTH + x) * 2:(row * WIDTH + right) * 2] for row in range(y, bottom))
-        regions.append(((x, y, right, bottom), payload))
-    # Use full-frame transfer if region headers/payload would cost more bytes.
-    return regions if priority_rim or sum(len(payload) + 6 for _, payload in regions) < len(current) + 6 else full
 
 
 def load_frames(folder, stay=False, cues=False):
@@ -284,9 +159,12 @@ def main():
                                          start_new_session=True, pass_fds=(write_fd,))
             os.close(write_fd)
             write_fd = None
+            # Cue playback decodes 480 RGB565 targets before its six-second
+            # live cadence check; 30s can expire during a healthy cold start.
+            startup_timeout = 60 if args.cues else 30
             with selectors.DefaultSelector() as events:
                 events.register(read_fd, selectors.EVENT_READ)
-                if not events.select(30) or os.read(read_fd, 128) != b'FIRST_FRAME_SENT':
+                if not events.select(startup_timeout) or os.read(read_fd, 128) != b'FIRST_FRAME_SENT':
                     child.terminate()
                     child.wait(timeout=30)
                     raise RuntimeError('Persistent face did not start; see ' + str(output_path))
