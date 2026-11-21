@@ -63,7 +63,8 @@ export function sampleDisplayPlan(plan, {wallNow, elapsedMs}) {
   }
   for (const [kind, records] of [['work', semantic.work], ['concern', semantic.concerns]]) for (const record of records) {
     const deadline = plan.factDeadlines.find(f => f.producerId === record.producerId && f.kind === kind && f.id === record.id);
-    record.freshness = record.tracking === 'last-known-reference' ? 'unknown' : ownerCurrent && deadline && now < deadline.validUntilUnixMs ? 'current' : 'stale';
+    record.freshness = record.tracking === 'last-known-reference' ? 'unknown' :
+      !record.sourceOmitted && ownerCurrent && deadline && now < deadline.validUntilUnixMs ? 'current' : 'stale';
     record.ageMs = Math.max(record.ageMs, now - Date.parse(record.observedAt));
   }
   for (const request of semantic.requests) request.sourceLease = semantic.sources.find(s => s.producerId === request.producerId)?.lease ?? 'unknown';

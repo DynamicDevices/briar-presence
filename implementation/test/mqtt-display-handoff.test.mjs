@@ -41,6 +41,18 @@ function fixture() {
   return {api, port, receiver, publisher, handoff, capture, deliver};
 }
 
+test('source-omitted unresolved concerns never become current when sampled locally', () => {
+  const {port, capture, deliver} = fixture();
+  accept(port, snapshot(2, 100), 100);
+  deliver(100);
+  const sampled = sampleDisplayPlan(capture(100), {wallNow: epochMs + 100, elapsedMs: 0});
+  const retained = sampled.semantic.concerns.find(c => c.id === 'risk');
+  assert.equal(retained.sourceOmitted, true);
+  assert.equal(retained.lifecycle, 'open');
+  assert.notEqual(retained.freshness, 'current');
+  assert.equal(sampled.semantic.baseState, 'unknown');
+});
+
 test('renderer keyframes match the accepted presentation without carrying light arrays', () => {
   const {api, capture} = fixture(), reference = createPresentation(policy);
   const plan = capture(0);

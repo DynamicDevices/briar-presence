@@ -66,7 +66,7 @@ policy. No production API or accepted renderer is changed by this example.
 ## Host responsibilities and module boundaries
 
 `embedded.mjs` exports `createEmbeddedPresence({userId, workspaceId, validate,
-policy, presentation})`. The trusted host provides scope, a complete synchronous
+policy, presentation, capacity})`. The trusted host provides scope, a complete synchronous
 JSON Schema validator and explicit clock/lease/grouping and cue policies. The
 host must implement real admission/authentication before using live data. User
 and producer identity are never supplied by arbitrary wire payloads.
@@ -94,8 +94,9 @@ defaults. The runnable example supplies concrete synthetic bindings and records.
   snapshots, retaining old observation timestamps and committing its cache only
   after acceptance. It has no user-action route or real event discovery.
 - Bound user port: `read(now)`, `focus(message, now)`,
-  `acknowledge(message, now)`, `resolveConcern(request, now)` and
-  `present({now, preferences})`. Focus/acknowledgement messages require request
+  `acknowledge(message, now)`, `resolveConcern(request, now)`,
+  `present({now, preferences})`, `exportAccepted(now)` and
+  `flushAnnouncements(now)`. Focus/acknowledgement messages require request
   IDs and expected view revisions; closure is explicit and revision-checked.
 - `presentation.mjs`: projects accepted state into inspectable semantics and a
   reference renderer scene, preserving IDs, uncertainty, omission and freshness.

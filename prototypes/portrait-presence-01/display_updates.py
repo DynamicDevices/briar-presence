@@ -181,5 +181,3 @@ def update_regions(previous, current, tile=8, clusters=None, priority_rim=False,
         regions.append(((x, y, right, bottom), payload))
     # Use full-frame transfer if region headers/payload would cost more bytes.
     return regions if priority_rim or sum(len(payload) + 6 for _, payload in regions) < len(current) + 6 else full
-
-

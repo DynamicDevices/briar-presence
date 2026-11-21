@@ -143,6 +143,29 @@ test('only dated response requests drive attention; a wait or provisional critic
   assert.equal(frame(display, 200, {attentionEnabled: false}).ring.speed, settings.speeds.idle);
 });
 
+for (const change of ['resolved concern', 'omitted concern', 'finished work']) {
+  test(`attention stops being current when its linked fact becomes ${change}`, () => {
+    const {port, display} = setup();
+    const workLinked = change === 'finished work';
+    const request = {id: 'respond', state: 'open', category: 'needs-you',
+      summary: 'Choose the next step', request: 'Continue?',
+      ...(workLinked ? {workId: 'job'} : {concernId: 'risk'})};
+    accept(port, snapshot(1, 0, {work: [work('job')],
+      concerns: workLinked ? [] : [concern('risk', 0, {workId: 'job'})], attentionItems: [request]}));
+    assert.equal(frame(display, 0).semantic.responseCount, 1);
+    accept(port, snapshot(2, 100, {
+      work: [work('job', 100, workLinked ? {lifecycle: 'finished',
+        result: {outcome: 'succeeded', summary: 'Done'}} : {})],
+      concerns: change === 'resolved concern' ? [concern('risk', 100, {workId: 'job', revision: 2,
+        lifecycle: 'resolved', resolution: {reason: 'Check passed'}})] : [], attentionItems: [request]
+    }), 100);
+    const after = frame(display, 100);
+    assert.equal(after.semantic.requests.find(r => r.id === 'respond').current, false);
+    assert.equal(after.semantic.responseCount, 0);
+    assert.notEqual(after.semantic.mode, 'attention');
+  });
+}
+
 test('a hidden producer concern affects the complete face, not only the carousel', () => {
   const {port, other, display} = setup(); populate(port, other);
   const before = frame(display, 0);

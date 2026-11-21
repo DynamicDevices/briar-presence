@@ -46,10 +46,10 @@ export function createTurmoProjection({userId, workspaceId, userLabel, producerL
       const open = p.concerns.filter(c => c.lifecycle === 'open');
       const work = [...p.work, ...p.retainedWork];
       const requestFresh = request => {
-        const linked = request.concernId ? p.concerns.find(c => c.id === request.concernId) :
-          request.workId ? work.find(w => w.id === request.workId) : null;
+        const linked = request.concernId ? open.find(c => c.id === request.concernId) :
+          request.workId ? work.find(w => w.id === request.workId && w.lifecycle !== 'finished') : null;
         // A live socket alone cannot date an unattached request.
-        return Boolean(linked && current(linked));
+        return Boolean(linked && !linked.sourceOmitted && current(linked));
       };
       for (const c of open) concerns.push({...copy(c), producerId: p.id,
         key: key(workspaceId, p.id, 'concern', c.id), current: current(c) && !c.sourceOmitted});
