@@ -2,12 +2,15 @@
 import importlib.util
 import io
 import math
+import sys
 from pathlib import Path
 
 spec = importlib.util.spec_from_file_location('live', Path(__file__).with_name('turmo-live-writer.py'))
 live = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(live)
 tour = live.tour
+assert not hasattr(tour, 'PORT') and not hasattr(tour, 'main')
+assert 'serial' not in sys.modules, 'Planning/live adapter must not import serial ownership'
 
 
 class Transport(live.SimulatedTransport):
@@ -65,6 +68,15 @@ for step in range(720):
 
 # Unknown physical pixels are written even if the target is all zero.
 blank = bytes(live.FRAME_BYTES)
+# Broad updates must disperse the rim too, rather than revealing it top-down.
+plan = writer.budget.plan(writer.shadow, blank, None, 0, unknown_tiles=writer.unknown)
+rim = [box for box, _ in plan if writer.budget.is_rim(box[0], box[1])]
+assert len(rim) > 8
+assert max(box[1] for box in rim[:8])-min(box[1] for box in rim[:8]) >= 180
+assert max(box[0] for box in rim[:8])-min(box[0] for box in rim[:8]) >= 140
+# Fine tiles inside a former 32px bucket must no longer share a scanline tie.
+assert len({tour.spatial_rank(x, y) for y in range(0, 32, 4)
+            for x in range(0, 32, 4)}) == 64
 converge(writer, blank)
 assert transport.panel == blank and not writer.unknown
 count = len(transport.patches)

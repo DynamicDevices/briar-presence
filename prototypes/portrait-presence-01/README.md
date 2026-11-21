@@ -81,8 +81,11 @@ replans against that shadow and the newest target; deferred work is not a queue
 of stale animation frames. Dirty-age ordering prevents persistent face changes
 from losing out indefinitely to newer face changes. A completed patch resets
 its tiles' age even if those tiles animate again at the next sample. Unsent tiles
-keep their age. Equal-age status/face patches use spatially dispersed ordering
-instead of a top-to-bottom sweep. This reduces a sender-generated update front;
+keep their age. Equal-age patches in every priority class, including the rim,
+use spatially dispersed ordering at 4px tile resolution instead of a
+top-to-bottom sweep. The rim no longer uses scanline ordering, and neighbouring
+4px patches no longer tie within a coarse 32px bucket. Old dirty rim patches
+also keep their turn ahead of newly changed rim patches. This reduces a sender-generated update front;
 the protocol provides no known vsync or framebuffer flip, so it cannot guarantee
 tear-free panel scanout. Initial display setup still
 requires a full frame; the preceding exporters retain their original path.
@@ -93,6 +96,14 @@ and eventual background delivery, including continuously changing face tiles,
 two-dimensional patch bounds, nonuniform pixel reconstruction and dispersed
 equal-age updates. The deterministic checker also runs in offline CI using
 hash-locked Pillow and pyserial dependencies, without opening a device.
+The reusable `display_updates.py` module contains RGB565 conversion, Rev-A
+rectangle encoding, dirty-region coalescing, bounded patches and priority/age
+scheduling. It neither opens a serial port nor controls a service or animation.
+Both playback and the live writer use this module; the live writer no longer
+imports the tour launcher. `turmo-tour.py` retains compatibility exports for
+existing callers. Transport ownership and fixture playback remain in their
+respective adapters. Alpha packaging includes the module; existing release
+archives are unchanged.
 Its optional fixture argument exercises the
 full animation with a deterministic simulated serial link; simulated timing is
 not physical display measurement. Real serial stalls can still interrupt motion,

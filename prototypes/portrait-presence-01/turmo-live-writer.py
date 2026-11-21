@@ -1,4 +1,4 @@
-"""Live RGB565 adapter for the existing priority scheduler. Assisted-by: Briar.
+"""Live RGB565 adapter for the shared priority scheduler. Assisted-by: Briar.
 
 No port or service is opened here. A trusted host supplies the exclusive serial
 transport; the CLI is simulation-only. Local pipe frames are NOT MQTT payloads.
@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 import time
 
-spec = importlib.util.spec_from_file_location('tour', Path(__file__).with_name('turmo-tour.py'))
+spec = importlib.util.spec_from_file_location('display_updates', Path(__file__).with_name('display_updates.py'))
 tour = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tour)
 FRAME_BYTES = tour.WIDTH * tour.HEIGHT * 2
